@@ -70,6 +70,13 @@ public class DatasetInitializerTests : IDisposable
         initializer.Status.State.Should().Be(DatasetStatus.Failed);
         initializer.Status.Reason.Should().Be(DatasetStatus.ReasonEmpty);
         initializer.Status.Error.Should().Contain(_missingDataDir);
+
+        // The report the user copies must be enough to diagnose the failure remotely
+        initializer.Status.ErrorDetails.Should()
+            .Contain(nameof(DirectoryNotFoundException), "the exception type identifies the failure")
+            .And.Contain("   at ", "a stack trace locates it")
+            .And.Contain(_missingDataDir)
+            .And.Contain("before the import started");
     }
 
     [Fact]

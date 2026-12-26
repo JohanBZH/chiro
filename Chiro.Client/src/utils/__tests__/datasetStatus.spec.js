@@ -45,6 +45,18 @@ describe('describeDatasetStatus', () => {
     expect(view.error).toBe('The source data directory was not found')
   })
 
+  it('exposes the full error report, or the short message when there is none', () => {
+    const detailed = describeDatasetStatus({
+      state: 'failed',
+      error: 'disk full',
+      errorDetails: 'System.IO.IOException: disk full\n   at Import()',
+    })
+    expect(detailed.errorDetails).toBe('System.IO.IOException: disk full\n   at Import()')
+
+    const short = describeDatasetStatus({ state: 'failed', error: 'disk full' })
+    expect(short.errorDetails).toBe('disk full')
+  })
+
   it('keeps the percentage between 0 and 100', () => {
     expect(describeDatasetStatus({ state: 'rebuilding', progress: -0.2 }).percent).toBe(0)
     expect(describeDatasetStatus({ state: 'rebuilding', progress: 1.7 }).percent).toBe(100)

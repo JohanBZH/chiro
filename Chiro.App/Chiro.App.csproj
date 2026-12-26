@@ -38,6 +38,12 @@
       <Content Include="@(FrontendFiles)">
         <TargetPath>wwwroot\%(RecursiveDir)%(Filename)%(Extension)</TargetPath>
         <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+        <!-- The frontend must stay as loose files next to the executable, where the
+             local HTTP server reads them. Without this, the win-x64 single-file
+             bundler takes the main script for a native binary (any large enough
+             file parses as a COFF image) and embeds it, leaving index.html
+             pointing at a script that is not on disk. -->
+        <ExcludeFromSingleFile>true</ExcludeFromSingleFile>
       </Content>
     </ItemGroup>
   </Target>

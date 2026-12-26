@@ -17,8 +17,8 @@ const WORDING = {
 /**
  * Turns the dataset status sent by the backend (GET /api/status) into what the
  * rebuild dialog displays.
- * @param {{state?: string, reason?: string, step?: string, progress?: number, error?: string} | null} status
- * @returns {{visible: boolean, failed: boolean, title: string, explanation: string, percent: number, step: string, error: string}}
+ * @param {{state?: string, reason?: string, step?: string, progress?: number, error?: string, errorDetails?: string} | null} status
+ * @returns {{visible: boolean, failed: boolean, title: string, explanation: string, percent: number, step: string, error: string, errorDetails: string}}
  */
 export function describeDatasetStatus(status) {
   const state = status?.state;
@@ -36,5 +36,7 @@ export function describeDatasetStatus(status) {
       : 0,
     step: status?.step || "",
     error: status?.error || "",
+    // The full report to send to whoever debugs it; the short message if the backend sent nothing more.
+    errorDetails: status?.errorDetails || status?.error || "",
   };
 }

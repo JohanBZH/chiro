@@ -145,13 +145,14 @@ public class DataImportService
 
     private void ImportZnieffShapefile(string shpPath, ZoneType zoneType, Dictionary<string, int> codeToId)
     {
+        var step = zoneType == ZoneType.Znieff1 ? ImportStep.Znieff1Zones : ImportStep.Znieff2Zones;
+        Report(step, 0);
+
         var factory = new GeometryFactory(new PrecisionModel(), Srid);
         using var reader = new ShapefileDataReader(shpPath, factory);
-        var step = zoneType == ZoneType.Znieff1 ? ImportStep.Znieff1Zones : ImportStep.Znieff2Zones;
 
         var batch = new List<EcologicalZone>();
         int read = 0;
-        Report(step, 0);
 
         while (reader.Read())
         {
@@ -196,6 +197,8 @@ public class DataImportService
 
     private Dictionary<string, int> ImportNatura2000Zones()
     {
+        Report(ImportStep.Natura2000Zones, 0);
+
         var codeToId = new Dictionary<string, int>();
         var shpPath = Path.Combine(_dataDir, "NATURA2000", "NATURA_BDD_122024", "SIG_NATURA", "natura_sig.shp");
         var factory = new GeometryFactory(new PrecisionModel(), Srid);
@@ -203,7 +206,6 @@ public class DataImportService
         using var reader = new ShapefileDataReader(shpPath, factory);
         var batch = new List<EcologicalZone>();
         int read = 0;
-        Report(ImportStep.Natura2000Zones, 0);
 
         while (reader.Read())
         {
@@ -256,6 +258,8 @@ public class DataImportService
 
     private Dictionary<string, int> ImportEspacesProteges()
     {
+        Report(ImportStep.ProtectedAreas, 0);
+
         var codeToId = new Dictionary<string, int>();
         var epDir = Path.Combine(_dataDir, "EP", "EP_BDD_012026", "ep_202601");
 
@@ -269,7 +273,6 @@ public class DataImportService
         using var reader = new ShapefileDataReader(shpPath, factory);
         var batch = new List<EcologicalZone>();
         int read = 0;
-        Report(ImportStep.ProtectedAreas, 0);
 
         while (reader.Read())
         {
@@ -325,6 +328,8 @@ public class DataImportService
         List<PendingZoneSpecies> pending,
         HashSet<int> referencedCdNoms)
     {
+        Report(ImportStep.SpeciesLists, 0);
+
         var csvPath = Path.Combine(_dataDir, "ZNIEFF", "REF_ESPECE.csv");
         using var streamReader = new StreamReader(csvPath, Encoding.UTF8);
         using var csv = new CsvReader(streamReader, SemicolonConfig());
@@ -335,7 +340,6 @@ public class DataImportService
         var seen = new HashSet<(int zoneId, int cdNom)>();
         int count = 0;
         int rows = 0;
-        Report(ImportStep.SpeciesLists, 0);
 
         while (csv.Read())
         {
@@ -449,6 +453,7 @@ public class DataImportService
         var cdNomToTaxonId = new Dictionary<int, int>();
 
         var vernacularNames = LoadVernacularNames(requiredCdNoms);
+        Report(ImportStep.Taxref, 0);
 
         var config = new CsvConfiguration(CultureInfo.InvariantCulture)
         {
@@ -466,7 +471,6 @@ public class DataImportService
 
         var batch = new List<Taxon>();
         int rows = 0;
-        Report(ImportStep.Taxref, 0);
 
         while (csv.Read())
         {
@@ -526,6 +530,8 @@ public class DataImportService
 
     private Dictionary<int, string> LoadVernacularNames(HashSet<int> requiredCdNoms)
     {
+        Report(ImportStep.VernacularNames, 0);
+
         var result = new Dictionary<int, string>();
         var path = Path.Combine(_dataDir, "TAXREF_v18_2025", "TAXVERNv18.txt");
 
@@ -544,7 +550,6 @@ public class DataImportService
         csv.ReadHeader();
 
         int rows = 0;
-        Report(ImportStep.VernacularNames, 0);
 
         while (csv.Read())
         {
@@ -573,6 +578,8 @@ public class DataImportService
 
     private void ImportBdcStatuses(Dictionary<int, int> cdNomToTaxonId)
     {
+        Report(ImportStep.Statuses, 0);
+
         var csvPath = Path.Combine(_dataDir, "BDC", "BDC_18", "bdc_18_01.csv");
 
         var relevantTypes = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
@@ -597,7 +604,6 @@ public class DataImportService
         var batch = new List<TaxonStatus>();
         int count = 0;
         int rows = 0;
-        Report(ImportStep.Statuses, 0);
 
         while (csv.Read())
         {

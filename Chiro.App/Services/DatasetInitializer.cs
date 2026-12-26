@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using Chiro.App.Data;
 
 namespace Chiro.App.Services;
@@ -13,12 +14,17 @@ namespace Chiro.App.Services;
 /// <param name="Step">User-facing name of the import step in progress.</param>
 /// <param name="Progress">Progress of the rebuild, from 0 to 1.</param>
 /// <param name="Error">What went wrong, when <paramref name="State"/> is <see cref="Failed"/>.</param>
+/// <param name="ErrorDetails">
+/// Everything needed to diagnose the failure remotely: stack trace, failing step, paths,
+/// runtime. Meant to be copied by the user and sent as is.
+/// </param>
 public record DatasetStatus(
     string State,
     string? Reason = null,
     string? Step = null,
     double Progress = 0,
-    string? Error = null)
+    string? Error = null,
+    string? ErrorDetails = null)
 {
     public const string Ready = "ready";
     public const string Rebuilding = "rebuilding";
@@ -122,7 +128,38 @@ public class DatasetInitializer
         catch (Exception ex)
         {
             Console.WriteLine($"[Dataset] Rebuild failed: {ex}");
-            _status = new DatasetStatus(DatasetStatus.Failed, reason, Error: ex.Message);
+
+            // Keep the step and progress reached: where it stopped is half the diagnosis.
+            var reached = _status;
+            _status = reached with
+            {
+                State = DatasetStatus.Failed,
+                Error = ex.Message,
+                ErrorDetails = DescribeFailure(ex, reached)
+            };
         }
+    }
+
+    /// <summary>
+    /// Builds the report a user can copy from the failure dialog. It has to stand
+    /// on its own: whoever reads it has no access to the machine it came from.
+    /// </summary>
+    private string DescribeFailure(Exception ex, DatasetStatus reached)
+    {
+        var step = reached.Step == null
+            ? "before the import started"
+            : $"{reached.Step} ({reached.Progress:P0})";
+
+        return string.Join(Environment.NewLine,
+            "Chiro - dataset rebuild failed",
+            $"Date:        {DateTimeOffset.Now:yyyy-MM-dd HH:mm:ss zzz}",
+            $"Version:     {typeof(DatasetInitializer).Assembly.GetName().Version}",
+            $"System:      {RuntimeInformation.OSDescription} ({RuntimeInformation.OSArchitecture}), .NET {Environment.Version}",
+            $"Reason:      {reached.Reason}",
+            $"Step:        {step}",
+            $"Database:    {_connectionString}",
+            $"Source data: {Path.GetFullPath(_dataDir)}",
+            "",
+            ex.ToString());
     }
 }
