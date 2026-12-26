@@ -66,3 +66,19 @@ export async function sendMessageToBackend(action, payload, timeoutMs = 120000) 
     throw error;
   }
 }
+
+/**
+ * Reads the state of the backend dataset: ready, rebuilding (with its progress) or failed.
+ * Plain HTTP rather than the message bridge, because it has to answer while the
+ * backend is busy rebuilding its database.
+ * @returns {Promise<{state: string, reason: string|null, step: string|null, progress: number, error: string|null}>}
+ */
+export async function fetchDatasetStatus() {
+  const response = await fetch("http://127.0.0.1:5174/api/status", { cache: "no-store" });
+
+  if (!response.ok) {
+    throw new Error(`[IPC] Server error ${response.status} when reading the dataset status`);
+  }
+
+  return response.json();
+}

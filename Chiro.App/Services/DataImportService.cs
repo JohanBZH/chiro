@@ -4,6 +4,7 @@ using Chiro.App.Data;
 using Chiro.App.Models;
 using CsvHelper;
 using CsvHelper.Configuration;
+using Microsoft.EntityFrameworkCore;
 using NetTopologySuite.Geometries;
 using NetTopologySuite.IO;
 
@@ -18,14 +19,60 @@ public class DataImportService
 {
     private readonly ChiroDbContext _db;
     private readonly string _dataDir;
+    private readonly Action<ImportProgress>? _onProgress;
     private const int BatchSize = 1000;
     private const int Srid = 2154; // Lambert 93
 
-    public DataImportService(ChiroDbContext db, string dataDir)
+    /// <summary>
+    /// Value stored in SQLite's <c>PRAGMA user_version</c> once <see cref="ImportAll"/>
+    /// has run to the end. A fresh file reports 0, and so does one whose import was
+    /// interrupted, which is what lets the two be told apart from a complete dataset.
+    /// </summary>
+    private const int CompleteMarker = 1;
+    private static readonly string MarkCompleteSql = $"PRAGMA user_version = {CompleteMarker};";
+
+    /// <summary>How many text rows are read between two progress reports.</summary>
+    private const int ProgressEveryRows = 5000;
+
+    /// <summary>
+    /// Label shown to the user for each step, and the share of the total import
+    /// time it takes. The weights are the seconds each step took on the full
+    /// metropolitan dataset; they only serve to make the progress bar advance
+    /// at an even pace, so they need no upkeep unless a step changes radically.
+    /// </summary>
+    private static readonly (ImportStep Step, string Label, double Weight)[] Steps =
+    {
+        (ImportStep.Znieff1Zones,    "Zones ZNIEFF de type I",            4),
+        (ImportStep.Znieff2Zones,    "Zones ZNIEFF de type II",           1),
+        (ImportStep.Natura2000Zones, "Sites Natura 2000",                 2),
+        (ImportStep.ProtectedAreas,  "Espaces protégés",                  4),
+        (ImportStep.SpeciesLists,    "Listes d'espèces par zone",         5),
+        (ImportStep.VernacularNames, "Noms vernaculaires",                0.1),
+        (ImportStep.Taxref,          "Référentiel taxonomique (TAXREF)",  4),
+        (ImportStep.Statuses,        "Statuts de conservation (BDC)",     6),
+        (ImportStep.ZoneSpecies,     "Associations espèces-zones",        65),
+    };
+
+    /// <param name="onProgress">
+    /// Optional callback, invoked on the importing thread each time the import advances.
+    /// </param>
+    public DataImportService(ChiroDbContext db, string dataDir, Action<ImportProgress>? onProgress = null)
     {
         _db = db;
         _dataDir = dataDir;
+        _onProgress = onProgress;
     }
+
+    /// <summary>
+    /// True only if a previous <see cref="ImportAll"/> ran to completion on this database.
+    /// Row counts are not a substitute: zones are written first, so a database that
+    /// stopped half-way already has all of them.
+    /// </summary>
+    public static bool IsImportComplete(ChiroDbContext db) =>
+        db.Database
+            .SqlQueryRaw<int>("SELECT user_version AS \"Value\" FROM pragma_user_version")
+            .AsEnumerable()
+            .Single() == CompleteMarker;
 
     /// <summary>
     /// Temporary structure to hold a parsed zone-species association before
@@ -69,6 +116,10 @@ public class DataImportService
         // Phase 5: Insert ZoneSpecies using the CdNom→TaxonId lookup
         InsertZoneSpecies(pending, cdNomToTaxonId);
 
+        // Written last: its presence is the only proof that every phase above finished.
+        _db.Database.ExecuteSqlRaw(MarkCompleteSql);
+        Report(ImportStep.ZoneSpecies, 1);
+
         Console.WriteLine("[Import] Full data import complete.");
     }
 
@@ -96,11 +147,15 @@ public class DataImportService
     {
         var factory = new GeometryFactory(new PrecisionModel(), Srid);
         using var reader = new ShapefileDataReader(shpPath, factory);
+        var step = zoneType == ZoneType.Znieff1 ? ImportStep.Znieff1Zones : ImportStep.Znieff2Zones;
 
         var batch = new List<EcologicalZone>();
+        int read = 0;
+        Report(step, 0);
 
         while (reader.Read())
         {
+            read++;
             var geometry = reader.Geometry;
             if (geometry == null) continue;
             geometry.SRID = Srid;
@@ -125,7 +180,10 @@ public class DataImportService
             });
 
             if (batch.Count >= BatchSize)
+            {
                 FlushZoneBatch(batch, codeToId);
+                Report(step, (double)read / reader.RecordCount);
+            }
         }
 
         if (batch.Count > 0)
@@ -144,9 +202,12 @@ public class DataImportService
 
         using var reader = new ShapefileDataReader(shpPath, factory);
         var batch = new List<EcologicalZone>();
+        int read = 0;
+        Report(ImportStep.Natura2000Zones, 0);
 
         while (reader.Read())
         {
+            read++;
             var geometry = reader.Geometry;
             if (geometry == null) continue;
             geometry.SRID = Srid;
@@ -176,7 +237,10 @@ public class DataImportService
             });
 
             if (batch.Count >= BatchSize)
+            {
                 FlushZoneBatch(batch, codeToId);
+                Report(ImportStep.Natura2000Zones, (double)read / reader.RecordCount);
+            }
         }
 
         if (batch.Count > 0)
@@ -204,9 +268,12 @@ public class DataImportService
 
         using var reader = new ShapefileDataReader(shpPath, factory);
         var batch = new List<EcologicalZone>();
+        int read = 0;
+        Report(ImportStep.ProtectedAreas, 0);
 
         while (reader.Read())
         {
+            read++;
             var geometry = reader.Geometry;
             if (geometry == null) continue;
             geometry.SRID = Srid;
@@ -236,7 +303,10 @@ public class DataImportService
             });
 
             if (batch.Count >= BatchSize)
+            {
                 FlushZoneBatch(batch, codeToId);
+                Report(ImportStep.ProtectedAreas, (double)read / reader.RecordCount);
+            }
         }
 
         if (batch.Count > 0)
@@ -264,9 +334,14 @@ public class DataImportService
 
         var seen = new HashSet<(int zoneId, int cdNom)>();
         int count = 0;
+        int rows = 0;
+        Report(ImportStep.SpeciesLists, 0);
 
         while (csv.Read())
         {
+            if (++rows % ProgressEveryRows == 0)
+                Report(ImportStep.SpeciesLists, FractionRead(streamReader));
+
             var nmSffzn = csv.GetField("nm_sffzn")?.Trim();
             var cdNomStr = csv.GetField("cd_nom")?.Trim();
             var fgEsp = csv.GetField("fg_esp")?.Trim();
@@ -390,9 +465,14 @@ public class DataImportService
         csv.ReadHeader();
 
         var batch = new List<Taxon>();
+        int rows = 0;
+        Report(ImportStep.Taxref, 0);
 
         while (csv.Read())
         {
+            if (++rows % ProgressEveryRows == 0)
+                Report(ImportStep.Taxref, FractionRead(streamReader));
+
             var cdNomStr = csv.GetField("CD_NOM")?.Trim();
             if (string.IsNullOrEmpty(cdNomStr) || !int.TryParse(cdNomStr, out var cdNom)) continue;
             if (!requiredCdNoms.Contains(cdNom)) continue;
@@ -423,7 +503,7 @@ public class DataImportService
             if (batch.Count >= BatchSize)
             {
                 _db.Taxons.AddRange(batch);
-                _db.SaveChanges();
+                SaveBatch();
                 // Record the generated Ids
                 foreach (var t in batch)
                     cdNomToTaxonId[t.CdNom] = t.Id;
@@ -434,7 +514,7 @@ public class DataImportService
         if (batch.Count > 0)
         {
             _db.Taxons.AddRange(batch);
-            _db.SaveChanges();
+            SaveBatch();
             foreach (var t in batch)
                 cdNomToTaxonId[t.CdNom] = t.Id;
             batch.Clear();
@@ -463,8 +543,14 @@ public class DataImportService
         csv.Read();
         csv.ReadHeader();
 
+        int rows = 0;
+        Report(ImportStep.VernacularNames, 0);
+
         while (csv.Read())
         {
+            if (++rows % ProgressEveryRows == 0)
+                Report(ImportStep.VernacularNames, FractionRead(streamReader));
+
             var cdNomStr = csv.GetField("CD_NOM")?.Trim();
             var langue = csv.GetField("LANGUE")?.Trim();
             var lbVern = csv.GetField("LB_VERN")?.Trim();
@@ -510,9 +596,14 @@ public class DataImportService
 
         var batch = new List<TaxonStatus>();
         int count = 0;
+        int rows = 0;
+        Report(ImportStep.Statuses, 0);
 
         while (csv.Read())
         {
+            if (++rows % ProgressEveryRows == 0)
+                Report(ImportStep.Statuses, FractionRead(streamReader));
+
             var cdNomStr = csv.GetField("CD_NOM")?.Trim();
             if (string.IsNullOrEmpty(cdNomStr) || !int.TryParse(cdNomStr, out var cdNom)) continue;
             if (!cdNomToTaxonId.TryGetValue(cdNom, out var taxonId)) continue;
@@ -537,7 +628,7 @@ public class DataImportService
             if (batch.Count >= BatchSize)
             {
                 _db.TaxonStatuses.AddRange(batch);
-                _db.SaveChanges();
+                SaveBatch();
                 batch.Clear();
             }
         }
@@ -545,7 +636,7 @@ public class DataImportService
         if (batch.Count > 0)
         {
             _db.TaxonStatuses.AddRange(batch);
-            _db.SaveChanges();
+            SaveBatch();
         }
 
         Console.WriteLine($"[Import] BDC statuses imported: {count}");
@@ -559,9 +650,13 @@ public class DataImportService
     {
         var batch = new List<ZoneSpecies>();
         int count = 0;
+        int processed = 0;
+        Report(ImportStep.ZoneSpecies, 0);
 
         foreach (var p in pending)
         {
+            processed++;
+
             // Resolve CdNom → TaxonId. Skip if taxon wasn't imported.
             if (!cdNomToTaxonId.TryGetValue(p.CdNom, out var taxonId)) continue;
 
@@ -577,15 +672,16 @@ public class DataImportService
             if (batch.Count >= BatchSize)
             {
                 _db.ZoneSpecies.AddRange(batch);
-                _db.SaveChanges();
+                SaveBatch();
                 batch.Clear();
+                Report(ImportStep.ZoneSpecies, (double)processed / pending.Count);
             }
         }
 
         if (batch.Count > 0)
         {
             _db.ZoneSpecies.AddRange(batch);
-            _db.SaveChanges();
+            SaveBatch();
         }
 
         Console.WriteLine($"[Import] ZoneSpecies associations inserted: {count}");
@@ -595,10 +691,49 @@ public class DataImportService
     // Helpers
     // ──────────────────────────────────────────────
 
+    /// <summary>
+    /// Writes the pending inserts, then detaches them. This context lives for the
+    /// whole import, so without the detach it would keep every imported row tracked
+    /// (geometries included) and rescan all of them on each save.
+    /// Generated Ids remain readable on the detached entities.
+    /// </summary>
+    private void SaveBatch()
+    {
+        _db.SaveChanges();
+        _db.ChangeTracker.Clear();
+    }
+
+    /// <summary>
+    /// Publishes the overall progress, given how far the current step has got (0 to 1).
+    /// </summary>
+    private void Report(ImportStep step, double fractionOfStep)
+    {
+        if (_onProgress == null) return;
+
+        double before = 0, total = 0, weight = 0;
+        var label = "";
+        foreach (var s in Steps)
+        {
+            total += s.Weight;
+            if (s.Step < step) before += s.Weight;
+            if (s.Step == step) (label, weight) = (s.Label, s.Weight);
+        }
+
+        var done = before + weight * Math.Clamp(fractionOfStep, 0, 1);
+        _onProgress(new ImportProgress(step, label, done / total));
+    }
+
+    /// <summary>How much of the underlying file a reader has consumed, from 0 to 1.</summary>
+    private static double FractionRead(StreamReader reader)
+    {
+        var stream = reader.BaseStream;
+        return stream.Length == 0 ? 1 : (double)stream.Position / stream.Length;
+    }
+
     private void FlushZoneBatch(List<EcologicalZone> batch, Dictionary<string, int> codeToId)
     {
         _db.EcologicalZones.AddRange(batch);
-        _db.SaveChanges();
+        SaveBatch();
         foreach (var zone in batch)
             codeToId.TryAdd(zone.Code, zone.Id);
         batch.Clear();
@@ -653,3 +788,31 @@ public class DataImportService
         };
     }
 }
+
+// ──────────────────────────────────────────────
+// Progress reporting
+// ──────────────────────────────────────────────
+
+/// <summary>
+/// The steps of <see cref="DataImportService.ImportAll"/>, in the order they run.
+/// </summary>
+public enum ImportStep
+{
+    Znieff1Zones,
+    Znieff2Zones,
+    Natura2000Zones,
+    ProtectedAreas,
+    SpeciesLists,
+    VernacularNames,
+    Taxref,
+    Statuses,
+    ZoneSpecies
+}
+
+/// <summary>
+/// Progress of a running import.
+/// </summary>
+/// <param name="Step">The step in progress.</param>
+/// <param name="Label">User-facing name of that step.</param>
+/// <param name="Fraction">Progress of the whole import, from 0 to 1.</param>
+public readonly record struct ImportProgress(ImportStep Step, string Label, double Fraction);

@@ -30,16 +30,20 @@ overridden in `appsettings.json` (`ConnectionStrings:DefaultConnection`).
 
 ## Regenerating the dataset
 
-`chiro.sqlite` is not in source control (~350 MB) and is not produced by the build.
+`chiro.sqlite` is not in source control (~500 MB) and is not produced by the build.
 It is rebuilt from the source datasets in `database/` (TAXREF, BDC, ZNIEFF,
-NATURA2000, EP). On startup, an empty database triggers a full import.
+NATURA2000, EP). On startup, a database that is empty, or whose import never ran
+to the end, is rebuilt from scratch. A finished import is marked in the file itself
+(`PRAGMA user_version = 1`), so an interrupted one is never mistaken for a dataset.
 
     rm -f ./data/chiro.sqlite
     DataDirectory=$PWD/database \
     ConnectionStrings__DefaultConnection="Data Source=$PWD/data/chiro.sqlite" \
     dotnet run --project ./Chiro.App/Chiro.App.csproj
 
-Close the window once the log prints `Full data import complete.`
+The window opens straight away and shows a progress dialog while the import runs
+in the background (two to three minutes). Closing the window before the dialog
+goes away interrupts the import; the next launch then starts it over.
 `publish.sh` picks the file up from `./data/chiro.sqlite`.
 
 ## Publishing

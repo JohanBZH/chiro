@@ -42,26 +42,10 @@ class Program
         var dataDir = configuration["DataDirectory"]
                       ?? Path.Combine(Directory.GetCurrentDirectory(), "..", "database");
 
-        // 2. Initialize Database Code-First
-        using (var dbContext = new ChiroDbContext(connectionString))
-        {
-            dbContext.Database.EnsureCreated();
-            Console.WriteLine("Database initialized successfully.");
-
-            // Seed data on first run (if no zones exist yet)
-            if (!dbContext.EcologicalZones.Any())
-            {
-                Console.WriteLine("Empty database detected — starting data import...");
-                var importService = new DataImportService(dbContext, dataDir);
-                importService.ImportAll();
-            }
-            else
-            {
-                var zoneCount = dbContext.EcologicalZones.Count();
-                var taxonCount = dbContext.Taxons.Count();
-                Console.WriteLine($"Database already seeded: {zoneCount} zones, {taxonCount} taxa.");
-            }
-        }
+        // 2. Check the dataset. An empty or incomplete one is rebuilt in the
+        //    background while the window shows the progress.
+        var dataset = new DatasetInitializer(connectionString, dataDir);
+        dataset.Start();
 
         // 3. Setup the UI Window
         var window = new PhotinoWindow()
@@ -85,6 +69,14 @@ class Program
                     if (doc.RootElement.TryGetProperty("requestId", out var reqIdEl))
                     {
                         requestId = reqIdEl.GetString();
+                    }
+
+                    // The UI blocks input with a dialog while the dataset is rebuilt;
+                    // this is the backstop, so that nothing ever queries a partial database.
+                    if (!dataset.IsReady)
+                    {
+                        SafeSendWebMessage(targetWindow, new { status = "error", message = "The dataset is not ready yet.", requestId }, options);
+                        return;
                     }
 
                     using var db = new ChiroDbContext(connectionString);
@@ -132,7 +124,7 @@ class Program
             .Load("http://127.0.0.1:5174/");
 
         // 4. Start Local API background listener for Vue to poll results
-        StartLocalApi();
+        StartLocalApi(dataset);
 
         window.WaitForClose();
     }
@@ -161,7 +153,7 @@ class Program
     /// Starts a local HTTP server robustly handling C#->JS IPC via long-polling.
     /// Bypasses native WebKitGTK Photino syntax breaking bugs.
     /// </summary>
-    private static void StartLocalApi()
+    private static void StartLocalApi(DatasetInitializer dataset)
     {
         Task.Run(() =>
         {
@@ -188,7 +180,15 @@ class Program
 
                 try
                 {
-                    if (ctx.Request.Url?.AbsolutePath == "/api/poll")
+                    if (ctx.Request.Url?.AbsolutePath == "/api/status")
+                    {
+                        // Polled by the frontend to drive the rebuild dialog.
+                        var statusBytes = System.Text.Encoding.UTF8.GetBytes(JsonSerializer.Serialize(dataset.Status, options));
+                        ctx.Response.ContentType = "application/json";
+                        ctx.Response.Headers.Add("Cache-Control", "no-store");
+                        ctx.Response.OutputStream.Write(statusBytes, 0, statusBytes.Length);
+                    }
+                    else if (ctx.Request.Url?.AbsolutePath == "/api/poll")
                     {
                         var reqId = ctx.Request.QueryString["requestId"];
                         if (string.IsNullOrEmpty(reqId))
