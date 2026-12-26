@@ -36,8 +36,7 @@ class Program
 
         var configuration = builder.Build();
 
-        var connectionString = configuration.GetConnectionString("DefaultConnection")
-                               ?? "Host=localhost;Port=5435;Database=chiro_db;Username=chiro;Password=password";
+        var connectionString = ResolveConnectionString(configuration);
 
         // Path to the datasets directory (TAXREF, BDC, ZNIEFF, NATURA2000, EP)
         var dataDir = configuration["DataDirectory"]
@@ -136,6 +135,26 @@ class Program
         StartLocalApi();
 
         window.WaitForClose();
+    }
+
+    /// <summary>
+    /// Builds the SQLite connection string, resolving a relative database file
+    /// against the executable's own directory rather than the current working
+    /// directory, so the app finds its data wherever it is launched from.
+    /// </summary>
+    private static string ResolveConnectionString(Microsoft.Extensions.Configuration.IConfiguration configuration)
+    {
+        var configured = configuration.GetConnectionString("DefaultConnection")
+                         ?? "Data Source=chiro.sqlite";
+
+        var builder = new SqliteConnectionStringBuilder(configured);
+        if (!Path.IsPathRooted(builder.DataSource))
+        {
+            builder.DataSource = Path.Combine(AppContext.BaseDirectory, builder.DataSource);
+        }
+
+        Console.WriteLine($"[DB] Using database file: {builder.DataSource}");
+        return builder.ToString();
     }
 
     /// <summary>

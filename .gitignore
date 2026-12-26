@@ -18,6 +18,12 @@ nupkg/
 *.db
 *.db-wal
 *.db-shm
+
+# Generated SQLite dataset shipped alongside the executable (~350 MB, rebuildable)
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+/data/
 *.suo
 *.user
 *.userosscache

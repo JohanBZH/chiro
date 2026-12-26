@@ -8,12 +8,12 @@ using Xunit;
 namespace Chiro.Tests;
 
 [Collection("Database collection")]
-public class DataImportServiceTests : IClassFixture<PostGisFixture>, IAsyncLifetime
+public class DataImportServiceTests : IClassFixture<SqliteFixture>, IAsyncLifetime
 {
-    private readonly PostGisFixture _fixture;
+    private readonly SqliteFixture _fixture;
     private string _tempDataDir = null!;
 
-    public DataImportServiceTests(PostGisFixture fixture)
+    public DataImportServiceTests(SqliteFixture fixture)
     {
         _fixture = fixture;
     }

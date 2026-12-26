@@ -2,11 +2,14 @@ using Chiro.App.Data;
 using Chiro.App.Models;
 using Microsoft.EntityFrameworkCore;
 using NetTopologySuite.Geometries;
+using NetTopologySuite.Geometries.Prepared;
 
 namespace Chiro.App.Services;
 
 /// <summary>
-/// Provides spatial queries against the PostGIS database.
+/// Provides spatial queries against the local SQLite database.
+/// Geometries are stored as WKB blobs and evaluated in-process by
+/// NetTopologySuite, with a bounding-box prefilter pushed down to SQL.
 /// All geometries use EPSG:2154 (Lambert 93) — distances are in metres.
 /// </summary>
 public class SpatialQueryService
@@ -29,10 +32,24 @@ public class SpatialQueryService
     {
         // Build a buffer around the project geometry
         var searchArea = projectGeometry.Buffer(radiusMeters);
+        var box = searchArea.EnvelopeInternal;
+        double minX = box.MinX, minY = box.MinY, maxX = box.MaxX, maxY = box.MaxY;
 
-        // Query zones whose geometry intersects the search area
-        var zones = _db.EcologicalZones
-            .Where(z => z.Geometry.Intersects(searchArea))
+        // Prefilter in SQL on bounding boxes only. Overlapping boxes are a
+        // necessary condition for intersecting geometries, so this discards no
+        // real match, and it spares the database from deserialising every zone
+        // geometry (~300 MB) on each search.
+        var candidates = _db.EcologicalZones
+            .Where(z => z.MinX <= maxX && z.MaxX >= minX
+                     && z.MinY <= maxY && z.MaxY >= minY)
+            .ToList();
+
+        // Exact predicates run in-process. The search area is prepared once
+        // because it is tested against every candidate.
+        var prepared = PreparedGeometryFactory.Prepare(searchArea);
+
+        var zones = candidates
+            .Where(z => prepared.Intersects(z.Geometry))
             .Select(z => new
             {
                 Zone = z,
