@@ -37,6 +37,18 @@ public class EcologicalZone
     public required Geometry Geometry { get; set; }
 
     /// <summary>
+    /// Bounding box of <see cref="Geometry"/>, in Lambert 93 metres.
+    /// Maintained automatically by ChiroDbContext.SaveChanges — never set these by hand.
+    /// They exist so the database can cheaply reject the vast majority of zones
+    /// before any geometry is deserialised; the exact test then runs in-process
+    /// via NetTopologySuite. See SpatialQueryService.FindZonesNearProject.
+    /// </summary>
+    public double MinX { get; set; }
+    public double MinY { get; set; }
+    public double MaxX { get; set; }
+    public double MaxY { get; set; }
+
+    /// <summary>
     /// Navigation property: species found in this zone.
     /// </summary>
     public ICollection<ZoneSpecies> ZoneSpecies { get; set; } = new List<ZoneSpecies>();

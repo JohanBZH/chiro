@@ -7,13 +7,13 @@ using Xunit;
 namespace Chiro.Tests;
 
 [Collection("Database collection")]
-public class SpatialQueryServiceTests : IClassFixture<PostGisFixture>, IAsyncLifetime
+public class SpatialQueryServiceTests : IClassFixture<SqliteFixture>, IAsyncLifetime
 {
-    private readonly PostGisFixture _fixture;
+    private readonly SqliteFixture _fixture;
     private readonly GeometryFactory _geometryFactory;
     private SpatialQueryService _service = null!;
 
-    public SpatialQueryServiceTests(PostGisFixture fixture)
+    public SpatialQueryServiceTests(SqliteFixture fixture)
     {
         _fixture = fixture;
         // EPSG:2154 (Lambert 93) standard for the app
